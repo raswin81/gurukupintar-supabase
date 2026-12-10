@@ -2025,20 +2025,33 @@ ALTER TABLE public.pengaturan ENABLE ROW LEVEL SECURITY;
     // KONFIGURASI SUPABASE:
     // 1. Selama SUPABASE_URL & SUPABASE_ANON_KEY belum diisi, Mode Preview aktif
     //    agar Anda bisa menguji aplikasi langsung di browser.
-    // 2. Tempelkan Project URL & anon public key dari Supabase Dashboard
-    //    (Project Settings -> API) ke dua variabel di bawah ini untuk produksi.
+    // 2. Tempelkan Project URL (contoh: https://xyzcompany.supabase.co) dan
+    //    anon public key dari Supabase Dashboard (Project Settings -> API)
+    //    ke dua variabel di bawah ini untuk produksi.
     // =========================================================================
     const IS_PREVIEW = false;
     const SUPABASE_URL = "https://vwhwlfqhguirthvhyilk.supabase.co/rest/v1/";
     const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ3aHdsZnFoZ3VpcnRodmh5aWxrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY4OTIyOTEsImV4cCI6MjExMjQ2ODI5MX0.8yoZ5_XJ6w93VhSiUI8gOxmMH-orRq6PPHCHmf6zAtc";
 
+    function normalizeSupabaseBaseUrl(rawUrl) {
+      let clean = String(rawUrl || '').trim();
+      if (!clean || clean === "TEMPEL_SUPABASE_URL_DI_SINI") return '';
+      if (!/^https?:\/\//i.test(clean)) {
+        clean = 'https://' + clean;
+      } else if (/^http:\/\//i.test(clean)) {
+        clean = clean.replace(/^http:\/\//i, 'https://');
+      }
+      clean = clean.replace(/\/+$/, '');
+      clean = clean.replace(/\/rest\/v1$/i, '');
+      return clean;
+    }
+
     function isSupabaseConfigured() {
-      const url = String(SUPABASE_URL || '').trim();
+      const url = normalizeSupabaseBaseUrl(SUPABASE_URL);
       const key = String(SUPABASE_ANON_KEY || '').trim();
       return Boolean(
         url &&
-        url !== "TEMPEL_SUPABASE_URL_DI_SINI" &&
-        /^https?:\/\//i.test(url) &&
+        /^https:\/\/[a-z0-9.-]+/i.test(url) &&
         key &&
         key !== "TEMPEL_SUPABASE_ANON_KEY_DI_SINI"
       );
@@ -2578,22 +2591,24 @@ ALTER TABLE public.pengaturan ENABLE ROW LEVEL SECURITY;
         return PreviewStore.handle(action, payload);
       }
       if (!isSupabaseConfigured()) {
-        throw new Error("SUPABASE_URL dan SUPABASE_ANON_KEY belum diisi. Tempelkan kredensial Project Supabase Anda di file index.html.");
+        throw new Error("SUPABASE_URL dan SUPABASE_ANON_KEY belum diisi dengan benar. Tempelkan kredensial Project Supabase Anda di file index.html.");
       }
 
       const { rpc, params } = mapActionToSupabaseRpc(action, payload);
-      const baseUrl = String(SUPABASE_URL).trim().replace(/\/+$/, '');
-      const anonKey = String(SUPABASE_ANON_KEY).trim();
+      const baseUrl = normalizeSupabaseBaseUrl(SUPABASE_URL);
+      const anonKey = String(SUPABASE_ANON_KEY || '').trim();
       const endpoint = `${baseUrl}/rest/v1/rpc/${rpc}`;
+      const jsonBody = JSON.stringify(params && typeof params === 'object' ? params : {});
 
       const doFetch = () => fetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'Accept': 'application/json',
           'apikey': anonKey,
           'Authorization': `Bearer ${anonKey}`
         },
-        body: JSON.stringify(params)
+        body: jsonBody
       });
 
       let response;
@@ -2617,8 +2632,12 @@ ALTER TABLE public.pengaturan ENABLE ROW LEVEL SECURITY;
       }
 
       if (!response.ok) {
-        const msg = (result && (result.message || result.error || result.hint)) || ("Gagal terhubung ke Supabase (HTTP " + response.status + ")");
-        throw new Error(msg);
+        const rawMsg = (result && (result.message || result.error || result.hint)) || ("Gagal terhubung ke Supabase (HTTP " + response.status + ")");
+        const errCode = result && result.code ? String(result.code) : '';
+        if (errCode === 'PGRST102') {
+          throw new Error("PGRST102: Format payload JSON ke Supabase kosong/tidak valid. Pastikan SUPABASE_URL diawali https:// dan gunakan kode index.html terbaru.");
+        }
+        throw new Error(errCode ? `${errCode}: ${rawMsg}` : rawMsg);
       }
 
       if (!result || result.success === false) {
